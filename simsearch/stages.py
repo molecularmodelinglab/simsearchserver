@@ -70,7 +70,30 @@ def embed(config, shard=0, of=1):
         target = _output_for(directory, source)
         serve_salsa(source, model=model, output_file=target,
                     batch_size=settings["batch_size"], device=settings["device"])
-        print(f"embedding: {source} -> {target}")
+        restored = _restore_smiles(source, target, config["corpus"])
+        print(f"embedding: {source} -> {target} ({restored:,} SMILES restored)")
+
+
+def _restore_smiles(source, target, corpus):
+    """Puts the corpus SMILES back, keyed by ID."""
+
+    original = pq.read_table(source, columns=[corpus["id_column"], corpus["smiles_column"]])
+    lookup = dict(zip(original[corpus["id_column"]].to_pylist(),
+                      original[corpus["smiles_column"]].to_pylist()))
+
+    embedded = pq.read_table(target)
+    kept = embedded["ID"].to_pylist()
+    restored = [lookup.get(identifier) for identifier in kept]
+
+    missing = sum(1 for value in restored if value is None)
+    if missing:
+        raise RuntimeError(f"{target}: {missing} embedded IDs are absent from {source}")
+
+    column = embedded.schema.get_field_index("SMILES")
+    pq.write_table(embedded.set_column(column, "SMILES", pa.array(restored)),
+                   target, compression="zstd")
+
+    return len(restored)
 
 
 def _embedding_columns(path):

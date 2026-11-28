@@ -13,7 +13,7 @@ pub type CompoundIndex = u64;
 /// Longest identifier accepted; bounds a scratch array, not the stored size.
 pub const IDENTIFIER_SIZE: usize = 128;
 
-pub const MAX_SMILES_LENGTH: usize = 200;
+pub const MAX_SMILES_LENGTH: usize = 512;
 
 #[derive(Debug, PartialEq, Clone, Serialize)]
 pub struct CompoundRecord {

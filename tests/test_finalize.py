@@ -152,3 +152,34 @@ def test_projection_none_ships_no_transform(tmp_path):
 
     assert resolved["projection"]["digest"] is None
     assert not (index / "transform.json").exists()
+
+
+def test_embedding_keeps_the_corpus_smiles(tmp_path):
+    """The model canonicalises without stereochemistry; the corpus form must win."""
+
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    from simsearch.stages import _restore_smiles
+
+    source = tmp_path / "corpus.parquet"
+    pq.write_table(pa.table({
+        "ID": ["A", "B", "C"],
+        "SMILES": ["C[C@H](N)C(=O)O", "C[C@@H](N)C(=O)O", "CCO"],
+    }), source)
+
+    # What serve_salsa writes back: same IDs, stereochemistry stripped, one row gone.
+    embedded = tmp_path / "embedded.parquet"
+    pq.write_table(pa.table({
+        "ID": ["A", "B"],
+        "SMILES": ["CC(N)C(=O)O", "CC(N)C(=O)O"],
+        "dim_0": [0.1, 0.2],
+    }), embedded)
+
+    assert _restore_smiles(str(source), str(embedded),
+                           {"id_column": "ID", "smiles_column": "SMILES"}) == 2
+
+    after = pq.read_table(embedded)
+    assert after["SMILES"].to_pylist() == ["C[C@H](N)C(=O)O", "C[C@@H](N)C(=O)O"]
+    assert after["ID"].to_pylist() == ["A", "B"]
+    assert after["dim_0"].to_pylist() == [0.1, 0.2]
