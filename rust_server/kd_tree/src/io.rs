@@ -63,6 +63,8 @@ fn read_file_header(fd: &File, magic: &[u8; layout::MAGIC_SIZE], filename: &str)
 #[derive(Debug)]
 pub struct RecordPager {
     read_fd: File,
+    /// Held open while building; reopening per page made eviction syscall-bound.
+    write_fd: Option<File>,
     /// Present when opened rather than created, letting `page_ref` avoid copying.
     mmap: Option<Mmap>,
     path: String,
@@ -283,6 +285,7 @@ impl RecordPager {
 
                     return Ok(Self{
                     read_fd,
+                    write_fd: Some(file),
                     mmap: None,
                     path: path,
                     next_free_index: 0,
@@ -307,6 +310,7 @@ impl RecordPager {
 
                     return Ok(Self {
                         read_fd: fd,
+                        write_fd: None,
                         mmap: Some(mmap),
                         path: path,
                         next_free_index,
@@ -402,9 +406,12 @@ impl RecordPager {
 
     pub fn flush(&mut self) {
 
-        for (key, value) in self.cache.clone().iter() {
+        // Taken, not cloned: a copy here doubles peak memory
+        let cache = std::mem::take(&mut self.cache);
 
-            self._write_page_at_offset(value, &key)
+        for (key, value) in cache.iter() {
+
+            self._write_page_at_offset(value, key)
                 .expect("could not write a cached page during flush");
 
         }
@@ -500,17 +507,15 @@ impl RecordPager {
 
     pub fn _write_page_at_offset(&mut self, page: &RecordPage, address: &usize) -> Result<(), Error> {
         let start = self.calc_offset(address);
-
-        let mut file = OpenOptions::new()
-                    .write(true)
-                    .open(self.path.clone())?;
-
-        file.seek(SeekFrom::Start(start))?;
-
-
         let data = page.get_data();
 
-        file.write(data)?;
+        match self.write_fd.as_ref() {
+            Some(file) => file.write_all_at(data, start)?,
+            None => {
+                let file = OpenOptions::new().write(true).open(self.path.clone())?;
+                file.write_all_at(data, start)?;
+            },
+        }
 
         Ok(())
     }

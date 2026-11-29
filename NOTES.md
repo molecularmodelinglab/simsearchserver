@@ -98,6 +98,9 @@ frontier heap 8.5%. The max-heap insert is 7.7% of the scan.
   `MADV_SEQUENTIAL`: 53 s for 8.9 GB, 7x slower under `MADV_RANDOM`.
 - Geometry at d=10: 48-byte record, 88-byte page header, 339-record capacity,
   218 mean occupancy (64%).
+- **Building needs as much RAM as the record file is large**: every page stays
+  cached until the final flush. 161M needs 12 GB, 1.6B needs 123 GB. Set
+  `cache_limit` (GB) in the index config to cap it.
 
 ## Serving
 
