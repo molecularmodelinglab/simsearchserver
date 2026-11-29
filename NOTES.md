@@ -5,6 +5,11 @@ Recall is the depth-1 GED relative in the top 5 after re-ranking; latency is
 retrieval only unless stated. Supermutants sit in the scoring indexes, not in a
 shipping index.
 
+**Hardware.** Unless a section says otherwise, every number here was measured
+on a cluster node — Intel Xeon Gold 5420+, 56 cores, 768 GB, one NVIDIA L40S
+where a GPU is involved — with the index on shared network storage. The
+production host is a different machine and has its own section.
+
 **Shipping: salsa16 to PCA-10, retrieve k=1024, atom pairs 512-bit
 (`countSimulation=False`, Tanimoto), return 8. fp32, page 16384.**
 98.0% depth-1, 55.8% depth-2, 4.46 ms retrieval.
