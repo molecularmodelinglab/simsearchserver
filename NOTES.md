@@ -211,6 +211,74 @@ recall.
   prefers the wider retrieval at both scales.
 - GPU is 262-364x a CPU core, widest for the narrowest vectors.
 
+## Recall against library size
+
+Nested subsets of one corpus, same basis, same 233,244 supermutants, same 2,000
+anchors. Subsets take every Nth shard; the corpus is size-sorted, so a prefix is
+one size band and scores 0.939 depth-1 at k=1024 where the strided 81 scores
+0.971.
+
+depth-1 / depth-2 in the top 5 after re-ranking:
+
+| records | k=128 | k=1024 | k=4096 |
+|---|---|---|---|
+| 16,466,488 | 0.964 / 0.638 | 0.972 / 0.725 | 0.971 / 0.731 |
+| 162,233,244 | 0.841 / 0.336 | **0.971** / 0.583 | 0.980 / 0.689 |
+| 1,614,322,834 | 0.403 / 0.107 | **0.733** / 0.201 | 0.860 / 0.275 |
+
+- The first decade is free at k=1024, the second is not; the breakdown is
+  sudden, not gradual.
+- Widening k stops compensating: 1024 to 4096 buys 0.127 at 1.6B against 0.009
+  at 162M.
+- Latency is not the constraint: 5.2 to 10.3 ms across 100x, pages 1,822 to
+  2,152.
+
+Cold on network storage, 1.6B, 400 anchors, no prefault:
+
+| k | median | p95 | pages |
+|---|---|---|---|
+| 128 | 989 ms | 5,467 ms | 812 |
+| 1024 | 2,309 ms | 8,751 ms | 2,250 |
+| 4096 | 4,177 ms | 14,548 ms | 4,724 |
+| 8192 | 5,855 ms | 21,285 ms | 6,938 |
+
+Cold cost is linear in k while recall saturates, so k=4096 is the knee.
+
+## The 1.6B loss is retrieval, not re-ranking
+
+Candidates retrieved in embedding order at k=1024, scored with fingerprints
+computed on the fly, against the ceiling -- how often the relative is among the
+k at all. 400 anchors.
+
+| depth-1 | 162M | 1.6B |
+|---|---|---|
+| **retrieval ceiling** | **0.990** | **0.787** |
+| atompair-512 (shipping) | 0.978 | 0.728 |
+| atompair-8192 | 0.983 | 0.748 |
+| atompair-2048 counts | 0.988 | 0.755 |
+| morgan2-2048 | 0.955 | 0.660 |
+| rdkit-2048 | 0.800 | 0.573 |
+
+- Of the 25 points lost between the two scales, 20 are the ceiling and 5 are
+  re-ranking. Width is not the lever: 16x the bits buys 2.0 points at 1.6B.
+- Counts beat width at both scales. 512-bit counts is untested and would be
+  storage neutral.
+- Depth-2 leaves real re-ranking headroom, 0.570 against a 0.660 ceiling at
+  162M, which no fingerprint variant closes.
+
+## Prefetching the re-ranking fingerprints
+
+`MADV_WILLNEED` over the k fingerprint offsets before the Tanimoto loop. Cold,
+paired on one node against the unchanged binary, 200 anchors, identical hits.
+
+| | k=1024 median | mean | p95 | k=4096 median | mean | p95 |
+|---|---|---|---|---|---|---|
+| baseline | 346 ms | 2,755 ms | 10,419 ms | 348 ms | 3,159 ms | 11,516 ms |
+| prefetch | 257 ms | 2,013 ms | 7,976 ms | 314 ms | 2,193 ms | 9,525 ms |
+
+Advisory readahead does not reach full queue depth on scattered single-page
+requests, so this recovers well under the 46% of reads the fingerprints are.
+
 ## Metrics that did not work
 
 MCS and Tanimoto averaged over the top 5 do not separate models at this scale

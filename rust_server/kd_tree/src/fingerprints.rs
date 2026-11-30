@@ -165,6 +165,41 @@ impl FingerprintStore {
         return Some(&self.map[start..start + self.bytes_per_record]);
     }
 
+    /// Starts the kernel reading these records, so the re-ranking loop does
+    /// not fault them one synchronous read at a time.
+    pub fn prefetch(&self, indexes: &[u64]) {
+        let mut spans: Vec<(usize, usize)> = indexes
+            .iter()
+            .filter(|index| **index < self.count)
+            .map(|index| (HEADER_SIZE + (*index as usize * self.bytes_per_record),
+                          self.bytes_per_record))
+            .collect();
+
+        spans.sort_unstable();
+
+        let mut held: Option<(usize, usize)> = None;
+
+        for (start, len) in spans {
+            held = match held {
+                Some((at, span)) if start <= at + span =>
+                    Some((at, (start + len - at).max(span))),
+                Some(previous) => {
+                    self.will_need(previous);
+                    Some((start, len))
+                },
+                None => Some((start, len)),
+            };
+        }
+
+        if let Some(last) = held {
+            self.will_need(last);
+        }
+    }
+
+    fn will_need(&self, (at, len): (usize, usize)) {
+        let _ = self.map.advise_range(Advice::WillNeed, at, len.min(self.map.len() - at));
+    }
+
     /// Prefaults the whole file so the first queries do not pay for it.
     pub fn warm(&self) -> Result<usize, Error> {
         let _ = self.map.advise(Advice::Sequential);
@@ -213,6 +248,32 @@ mod tests {
             assert_eq!(store.get(i as u64).unwrap(), &[i; 8]);
         }
         assert!(store.get(50).is_none());
+
+        std::fs::remove_dir_all(&directory).unwrap();
+    }
+
+    #[test]
+    fn prefetching_leaves_every_record_readable() {
+        let directory = std::env::temp_dir().join(format!("kdfpp_{}", std::process::id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let path = path_in(directory.to_str().unwrap());
+
+        let mut writer = FingerprintWriter::create(&path, 8).unwrap();
+        for i in 0..5000u32 {
+            writer.append(&(i as u64).to_le_bytes()).unwrap();
+        }
+        writer.finish().unwrap();
+
+        let store = FingerprintStore::open(&path, 5000).unwrap();
+
+        // Scattered, repeated, reversed and out of range, as a query supplies them.
+        let asked: Vec<u64> = vec![4999, 0, 2500, 2501, 2500, 7000, 1, 4998];
+        store.prefetch(&asked);
+        store.prefetch(&[]);
+
+        for index in 0..5000u64 {
+            assert_eq!(store.get(index).unwrap(), &index.to_le_bytes());
+        }
 
         std::fs::remove_dir_all(&directory).unwrap();
     }

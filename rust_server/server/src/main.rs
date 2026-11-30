@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use clap::Parser;
 use rayon::prelude::*;
 
-const MAX_NEIGHBORS: usize = 1024;
+const MAX_NEIGHBORS: usize = 8192;
 const MAX_BODY_BYTES: usize = 1024 * 1024;
 
 const MAX_BATCH_QUERIES: usize = 10_000;
@@ -546,6 +546,8 @@ fn to_response(
     let mut similarities: Vec<Option<f32>> = vec![None; neighbors.indexes.len()];
 
     if let (Some(query), Some(store)) = (query, state.fingerprints.as_ref()) {
+        store.prefetch(&neighbors.indexes);
+
         for i in &order {
             similarities[*i] = store.get(neighbors.indexes[*i])
                 .map(|stored| fingerprints::tanimoto(query, stored));
