@@ -74,6 +74,7 @@ pub struct RecordPager {
     cache: HashMap<usize, RecordPage>,
     cache_limit: Option<f32>,
     cache_check_counter: usize,
+    prefetching: bool,
 }
 
 pub struct ImmutNodePager {
@@ -294,6 +295,7 @@ impl RecordPager {
                     cache: HashMap::new(),
                     cache_limit: cache_limit,
                     cache_check_counter: 0,
+                    prefetching: true,
                 })
             },
             false => {
@@ -319,6 +321,7 @@ impl RecordPager {
                         cache: HashMap::new(),
                         cache_limit: cache_limit,
                         cache_check_counter: 0,
+                        prefetching: true,
                 })
 
             }
@@ -379,6 +382,28 @@ impl RecordPager {
     }
 
     /// Borrowed view of a leaf page, served from the memory map.
+    pub fn set_prefetching(&mut self, on: bool) {
+        self.prefetching = on;
+    }
+
+    /// Starts the kernel reading a page the frontier has not reached yet.
+    pub fn prefetch(&self, address: &usize) {
+        if !self.prefetching {
+            return;
+        }
+
+        let map = match &self.mmap {
+            Some(m) => m,
+            None => return,
+        };
+
+        let start = self.calc_offset(address) as usize;
+
+        if start + self.page_length <= map.len() {
+            let _ = map.advise_range(Advice::WillNeed, start, self.page_length);
+        }
+    }
+
     pub fn page_ref(&self, address: &usize) -> Result<RecordPageRef<'_>, Error> {
 
         let mmap = match &self.mmap {

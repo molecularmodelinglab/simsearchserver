@@ -279,6 +279,22 @@ paired on one node against the unchanged binary, 200 anchors, identical hits.
 Advisory readahead does not reach full queue depth on scattered single-page
 requests, so this recovers well under the 46% of reads the fingerprints are.
 
+## Prefetching frontier pages
+
+`MADV_WILLNEED` on a leaf when the traversal pushes it, so the read overlaps the
+descents before it is popped. Paired as above, hits identical 200/200.
+
+| k, node state | median | mean | p95 |
+|---|---|---|---|
+| 1024, warm | +9% | +9% | +8% |
+| 1024, cold | +21% | -33% | -33% |
+| 4096, mixed | +13% | -31% | -25% |
+| 4096, cold | +6% | -30% | -25% |
+
+One madvise per pushed leaf costs 5-9 ms at k=4096, which is the whole result
+when the pages are already resident. It only pays where reads are serialized,
+so this is a trade against residency, not a free win like the fingerprints.
+
 ## Metrics that did not work
 
 MCS and Tanimoto averaged over the top 5 do not separate models at this scale

@@ -42,6 +42,10 @@ struct Args {
     #[arg(long)]
     no_warm: bool,
 
+    /// Stop advising the kernel to read ahead; worth it only for an index that stays warm
+    #[arg(long)]
+    no_prefetch: bool,
+
     /// Threads for batch queries, defaulting to all but two cores
     #[arg(long)]
     batch_threads: Option<usize>,
@@ -609,7 +613,7 @@ pub async fn main() {
     let args = Args::parse();
 
     println!("Loading tree from {} ...", &args.dirname);
-    let tree = ImmutTree::read_from_directory(args.dirname.clone());
+    let mut tree = ImmutTree::read_from_directory(args.dirname.clone());
     println!(
         "Loaded {} records, {} internal nodes, descriptor length {}",
         tree.database.num_entries(),
@@ -618,7 +622,7 @@ pub async fn main() {
     );
 
     let fingerprint_path = fingerprints::path_in(&args.dirname);
-    let store = match std::path::Path::new(&fingerprint_path).exists() {
+    let mut store = match std::path::Path::new(&fingerprint_path).exists() {
         false => {
             println!("No fingerprint file; hits will be served in embedding order");
             None
@@ -630,6 +634,14 @@ pub async fn main() {
             Some(store)
         },
     };
+
+    if args.no_prefetch {
+        tree.record_handler.set_prefetching(false);
+        if let Some(store) = store.as_mut() {
+            store.set_prefetching(false);
+        }
+        println!("Readahead disabled");
+    }
 
     if !args.no_warm {
         let started = std::time::Instant::now();

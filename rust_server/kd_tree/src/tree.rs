@@ -214,6 +214,10 @@ impl ImmutTree {
                         let far_bound = (bound - previous * previous + delta * delta).max(0.0);
 
                         if far_bound < hits.get_highest_squared_dist() {
+                            if let PagePointer::Leaf(leaf) = far {
+                                self.record_handler.prefetch(&leaf);
+                            }
+
                             let (far_kind, far_index) = encode_pointer(&far);
                             let offsets_at = arena.len();
                             arena.extend_from_slice(&offsets);

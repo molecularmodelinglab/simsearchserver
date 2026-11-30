@@ -103,6 +103,7 @@ pub struct FingerprintStore {
     map: Mmap,
     count: u64,
     bytes_per_record: usize,
+    prefetching: bool,
 }
 
 impl FingerprintStore {
@@ -144,7 +145,7 @@ impl FingerprintStore {
         let _ = map.advise(Advice::Random);
         let _ = map.advise(Advice::HugePage);
 
-        return Ok(Self { map, count, bytes_per_record });
+        return Ok(Self { map, count, bytes_per_record, prefetching: true });
     }
 
     pub fn bytes_per_record(&self) -> usize {
@@ -165,9 +166,16 @@ impl FingerprintStore {
         return Some(&self.map[start..start + self.bytes_per_record]);
     }
 
-    /// Starts the kernel reading these records, so the re-ranking loop does
-    /// not fault them one synchronous read at a time.
+    pub fn set_prefetching(&mut self, on: bool) {
+        self.prefetching = on;
+    }
+
+    /// Starts the kernel reading these records, rather than faulting one at a time.
     pub fn prefetch(&self, indexes: &[u64]) {
+        if !self.prefetching {
+            return;
+        }
+
         let mut spans: Vec<(usize, usize)> = indexes
             .iter()
             .filter(|index| **index < self.count)
@@ -264,15 +272,19 @@ mod tests {
         }
         writer.finish().unwrap();
 
-        let store = FingerprintStore::open(&path, 5000).unwrap();
+        let mut store = FingerprintStore::open(&path, 5000).unwrap();
 
         // Scattered, repeated, reversed and out of range, as a query supplies them.
         let asked: Vec<u64> = vec![4999, 0, 2500, 2501, 2500, 7000, 1, 4998];
-        store.prefetch(&asked);
-        store.prefetch(&[]);
 
-        for index in 0..5000u64 {
-            assert_eq!(store.get(index).unwrap(), &index.to_le_bytes());
+        for on in [true, false] {
+            store.set_prefetching(on);
+            store.prefetch(&asked);
+            store.prefetch(&[]);
+
+            for index in 0..5000u64 {
+                assert_eq!(store.get(index).unwrap(), &index.to_le_bytes());
+            }
         }
 
         std::fs::remove_dir_all(&directory).unwrap();
