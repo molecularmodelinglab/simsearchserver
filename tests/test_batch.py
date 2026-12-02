@@ -1,4 +1,4 @@
-"""Receive-time preprocessing, deduplication and CSV rendering."""
+"""Submission parsing, receive-time preprocessing, deduplication and CSV rendering."""
 
 import asyncio
 import csv
@@ -9,6 +9,7 @@ import sys
 import numpy as np
 import pytest
 from fastapi import HTTPException
+from fastapi.testclient import TestClient
 from rdkit.Chem import rdFingerprintGenerator
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -101,6 +102,60 @@ def test_fingerprints_are_the_shipping_width(chemistry):
     result = batching.prepare(["c1ccccc1O"], chemistry)
 
     assert len(result.rows[0].prepared.fingerprint) == FINGERPRINT_BITS // 8
+
+
+def test_a_line_may_carry_a_name_after_its_structure():
+    entries = batching.parse_lines("CCO ethanol\nCCN\tethylamine\nCCC")
+
+    assert [entry.smiles for entry in entries] == ["CCO", "CCN", "CCC"]
+    assert [entry.id for entry in entries] == ["ethanol", "ethylamine", None]
+
+
+def test_blank_and_comment_lines_are_skipped_not_failed():
+    entries = batching.parse_lines("# my queries\n\nCCO\n   \nCCN\n")
+
+    assert [entry.smiles for entry in entries] == ["CCO", "CCN"]
+
+
+def test_a_table_finds_its_columns_whatever_their_order():
+    entries = batching.parse_table("weight,SMILES,id\n46.07,CCO,CMPD-1\n")
+
+    assert entries[0].smiles == "CCO"
+    assert entries[0].id == "CMPD-1"
+
+
+def test_a_tab_separated_table_is_read():
+    entries = batching.parse_table("idnumber\tsmiles\nZ123\tCCO\n")
+
+    assert entries[0].smiles == "CCO"
+    assert entries[0].id == "Z123"
+
+
+@pytest.mark.parametrize("header", batching.ID_HEADERS)
+def test_an_id_is_found_under_any_of_its_names(header):
+    entries = batching.parse_table(f"smiles,{header}\nCCO,X1\n")
+
+    assert entries[0].id == "X1"
+
+
+def test_a_table_without_a_smiles_column_names_what_it_found():
+    with pytest.raises(batching.SubmissionError) as raised:
+        batching.parse_table("structure,id\nCCO,X1\n")
+
+    assert "structure" in str(raised.value)
+
+
+def test_a_single_column_table_needs_no_delimiter():
+    entries = batching.parse_table("smiles\nCCO\nCCN\n")
+
+    assert [entry.smiles for entry in entries] == ["CCO", "CCN"]
+
+
+def test_an_id_survives_preparation(chemistry):
+    result = batching.prepare(
+        [batching.Entry(id="CMPD-1", smiles="CCO"), "CCN"], chemistry)
+
+    assert [row.query_id for row in result.rows] == ["CMPD-1", None]
 
 
 class FakeLibrary:
@@ -246,6 +301,124 @@ def test_every_row_fails_without_calling_the_index(served):
 
     assert answer["counts"]["searched"] == 0
     assert served["library"].batches == []
+
+
+@pytest.fixture
+def client(served):
+    """The real route, with the model and the index faked out behind it."""
+
+    return TestClient(served["api"].app)
+
+
+BATCH = "/api/search/batch?library=fake"
+
+
+def test_every_submission_shape_reaches_the_same_answer(client):
+    bodies = [
+        ("application/json", '{"smiles": ["CCO", "CCN"]}'),
+        ("text/plain", "CCO\nCCN\n"),
+        ("text/csv", "smiles\nCCO\nCCN\n"),
+    ]
+
+    answers = []
+
+    for content_type, body in bodies:
+        response = client.post(BATCH, content=body,
+                              headers={"Content-Type": content_type})
+
+        assert response.status_code == 200, response.text
+        answers.append([row["canonical"] for row in response.json()["results"]])
+
+    assert answers == [["CCO", "CCN"]] * 3
+
+
+def test_a_json_body_is_read_even_when_the_header_is_wrong(client):
+    response = client.post(BATCH, content='{"smiles": ["CCO"]}',
+                           headers={"Content-Type": "application/x-www-form-urlencoded"})
+
+    assert response.status_code == 200
+    assert response.json()["counts"]["searched"] == 1
+
+
+def test_an_unaccepted_content_type_says_what_is_accepted(client):
+    response = client.post(BATCH, content="CCO",
+                           headers={"Content-Type": "application/octet-stream"})
+
+    assert response.status_code == 415
+    assert "text/plain" in response.json()["detail"]
+
+
+def test_an_empty_body_is_refused(client):
+    response = client.post(BATCH, content="", headers={"Content-Type": "text/plain"})
+
+    assert response.status_code == 400
+
+
+def test_a_table_without_a_smiles_column_is_a_bad_request(client):
+    response = client.post(BATCH, content="structure\nCCO\n",
+                           headers={"Content-Type": "text/csv"})
+
+    assert response.status_code == 400
+    assert "structure" in response.json()["detail"]
+
+
+def test_the_query_string_carries_options_a_text_body_cannot(client):
+    response = client.post(f"{BATCH}&format=csv&n=3", content="CCO\n",
+                           headers={"Content-Type": "text/plain"})
+
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/csv")
+
+    rows = list(csv.DictReader(io.StringIO(response.text)))
+    assert len(rows) == 3
+
+
+def test_the_query_string_wins_over_the_body(client):
+    response = client.post(f"{BATCH}&n=3",
+                           json={"smiles": ["CCO"], "num_neighbors": 1})
+
+    assert response.status_code == 200
+    assert len(response.json()["results"][0]["hits"]) == 3
+
+
+def test_an_id_reaches_both_output_formats(client):
+    submitted = {"smiles": [{"id": "CMPD-1", "smiles": "CCO"},
+                            {"id": "CMPD-2", "smiles": "not-a-smiles"}]}
+
+    answer = client.post(BATCH, json=submitted).json()
+
+    assert [row["id"] for row in answer["results"]] == ["CMPD-1", "CMPD-2"]
+
+    table = client.post(f"{BATCH}&format=csv", json=submitted).text
+    rows = list(csv.DictReader(io.StringIO(table)))
+
+    assert {row["query_id"] for row in rows} == {"CMPD-1", "CMPD-2"}
+    assert rows[-1]["status"] == "error"
+
+
+def test_a_table_saved_by_excel_is_read(client):
+    """A byte order mark and CRLF endings are what a spreadsheet export sends."""
+
+    body = "﻿smiles,id\r\nCCO,CMPD-1\r\n".encode("utf-8")
+    answer = client.post(BATCH, content=body,
+                         headers={"Content-Type": "text/csv"}).json()
+
+    assert answer["counts"] == {"submitted": 1, "unique": 1, "searched": 1, "failed": 0}
+    assert answer["results"][0]["id"] == "CMPD-1"
+
+
+def test_windows_line_endings_do_not_reach_the_parser(client):
+    answer = client.post(BATCH, content="CCO\r\nCCN\r\n",
+                         headers={"Content-Type": "text/plain"}).json()
+
+    assert [row["canonical"] for row in answer["results"]] == ["CCO", "CCN"]
+
+
+def test_an_unknown_body_key_is_refused_by_name(client):
+    response = client.post(BATCH, json={"smiles": ["CCO"], "neighbours": 4})
+
+    assert response.status_code == 400
+    assert "neighbours" in response.json()["detail"]
 
 
 def test_csv_has_one_row_per_hit_and_one_per_failure():

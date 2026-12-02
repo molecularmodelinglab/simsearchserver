@@ -10,10 +10,10 @@ import time
 from contextlib import asynccontextmanager
 
 import httpx
-from fastapi import FastAPI, HTTPException, Query, Response
+from fastapi import FastAPI, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from simsearch_api import batch as batching
 from simsearch_api import config as cfg
@@ -23,7 +23,7 @@ from simsearch_api.libraries import Library, LibraryError
 
 CONFIG_ENV = "SIMSEARCH_API_CONFIG"
 
-CSV_COLUMNS = ["row", "query", "status", "canonical", "note", "error",
+CSV_COLUMNS = ["row", "query_id", "query", "status", "canonical", "note", "error",
                "rank", "identifier", "smiles", "distance", "similarity"]
 
 log = logging.getLogger("simsearch")
@@ -36,10 +36,12 @@ class SearchBody(BaseModel):
 
 
 class BatchBody(BaseModel):
-    smiles: list[str]
+    model_config = ConfigDict(extra="forbid")
+
+    smiles: list[str | batching.Entry]
     library: str | None = None
     num_neighbors: int | None = Field(default=None, ge=1)
-    format: str = Field(default="json", pattern="^(json|csv)$")
+    format: str | None = Field(default=None, pattern="^(json|csv)$")
 
 
 class State:
@@ -264,17 +266,20 @@ async def _search_batch(body):
     results = []
 
     for row in prepared.rows:
+        entry = {"query": row.smiles}
+
+        if row.query_id:
+            entry["id"] = row.query_id
+
         if not row.ok:
-            results.append({"query": row.smiles, "status": "error",
-                            "error": row.error})
+            results.append({**entry, "status": "error", "error": row.error})
             continue
 
-        entry = {
-            "query": row.smiles,
+        entry.update({
             "status": "ok",
             "canonical": row.prepared.canonical,
             "hits": hits[prepared.assignment[row.index]],
-        }
+        })
 
         if row.prepared.note:
             entry["note"] = row.prepared.note
@@ -309,6 +314,7 @@ def _as_csv(answer):
     for position, result in enumerate(answer["results"]):
         common = {
             "row": position,
+            "query_id": result.get("id", ""),
             "query": result["query"],
             "status": result["status"],
             "canonical": result.get("canonical", ""),
@@ -333,9 +339,59 @@ def _as_csv(answer):
     return buffer.getvalue()
 
 
+def _why(error):
+    first = error.errors()[0]
+    where = ".".join(str(part) for part in first["loc"]) or "body"
+
+    return f"{where}: {first['msg']}"
+
+
+def _submitted(raw, content_type):
+    """A BatchBody from a JSON, plain-text or delimited submission."""
+
+    if not raw.strip():
+        raise HTTPException(400, "the request body is empty")
+
+    kind = content_type.split(";")[0].strip().lower()
+
+    try:
+        text = batching.decode(raw)
+
+        # curl sends form-urlencoded by default, so the header is often wrong.
+        if batching.looks_like_json(text):
+            return BatchBody.model_validate_json(text)
+
+        if kind in batching.PLAIN_TYPES:
+            return BatchBody(smiles=batching.parse_lines(text))
+
+        if kind in batching.TABLE_TYPES:
+            return BatchBody(smiles=batching.parse_table(text))
+
+    except batching.SubmissionError as error:
+        raise HTTPException(400, str(error))
+    except ValidationError as error:
+        raise HTTPException(400, _why(error))
+
+    raise HTTPException(415, f"{kind or 'that content type'} is not accepted; send "
+                             f"JSON, or {', '.join(batching.PLAIN_TYPES + batching.TABLE_TYPES)}")
+
+
 @app.post("/api/search/batch")
-async def search_batch(body: BatchBody):
-    """Ranked analogs for many structures, embedded in one pass."""
+async def search_batch(
+    request: Request,
+    library: str | None = Query(default=None),
+    n: int | None = Query(default=None, ge=1),
+    num_neighbors: int | None = Query(default=None, ge=1),
+    fmt: str | None = Query(default=None, alias="format", pattern="^(json|csv)$"),
+):
+    """Ranked analogs for many structures, submitted as JSON, lines or a table."""
+
+    body = _submitted(await request.body(), request.headers.get("content-type", ""))
+
+    # The query string is the only place a text body can carry options.
+    body.library = library or body.library
+    body.num_neighbors = n or num_neighbors or body.num_neighbors
+    body.format = fmt or body.format or "json"
 
     answer = await _search_batch(body)
 

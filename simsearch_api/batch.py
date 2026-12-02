@@ -1,16 +1,40 @@
-"""Receive-time validation and deduplication for a submitted list of SMILES."""
+"""Reading a submitted list of structures, then validating and deduplicating it."""
 
+import csv
+import io
 from dataclasses import dataclass, field
 
+from pydantic import BaseModel, ConfigDict
+
 from simsearch_api.chemistry import InvalidSmiles, Prepared
+
+PLAIN_TYPES = ("text/plain",)
+TABLE_TYPES = ("text/csv", "text/tsv")
+
+SMILES_HEADER = "smiles"
+ID_HEADERS = ("id", "query_id", "idnumber", "name")
+
+
+class SubmissionError(Exception):
+    """A body that cannot be read as a list of structures."""
+
+
+class Entry(BaseModel):
+    """One submitted structure and the id its submitter gave it."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: str | None = None
+    smiles: str
 
 
 @dataclass
 class Row:
-    """One submitted SMILES and what became of it."""
+    """One submitted structure and what became of it."""
 
     index: int
     smiles: str
+    query_id: str | None = None
     prepared: Prepared | None = None
     error: str | None = None
 
@@ -39,15 +63,83 @@ class Batch:
         }
 
 
-def prepare(smiles_list, chemistry, blank_error="no SMILES supplied"):
+def decode(raw):
+    """A request body as text, tolerating the byte order mark Excel writes."""
+
+    try:
+        return raw.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        raise SubmissionError("the body is not UTF-8 text")
+
+
+def looks_like_json(text):
+    return text.lstrip()[:1] in ("{", "[")
+
+
+def parse_lines(text):
+    """One structure per line, optionally followed by its id."""
+
+    entries = []
+
+    for line in text.splitlines():
+        line = line.strip()
+
+        if not line or line.startswith("#"):
+            continue
+
+        parts = line.split(None, 1)
+        given = parts[1].strip() if len(parts) > 1 else ""
+
+        entries.append(Entry(smiles=parts[0], id=given or None))
+
+    return entries
+
+
+def parse_table(text):
+    """A delimited table whose header names a smiles column."""
+
+    try:
+        dialect = csv.Sniffer().sniff(text[:4096], delimiters=",\t;")
+    except csv.Error:
+        dialect = csv.excel
+
+    reader = csv.DictReader(io.StringIO(text), dialect=dialect)
+    headers = reader.fieldnames or []
+    lookup = {(name or "").strip().lower(): name for name in headers}
+
+    if SMILES_HEADER not in lookup:
+        raise SubmissionError(
+            f"no {SMILES_HEADER} column; the header names "
+            f"{', '.join(headers) if headers else 'nothing'}")
+
+    smiles_key = lookup[SMILES_HEADER]
+    id_key = next((lookup[name] for name in ID_HEADERS if name in lookup), None)
+
+    entries = []
+
+    for record in reader:
+        value = (record.get(smiles_key) or "").strip()
+
+        if not value or value.startswith("#"):
+            continue
+
+        given = (record.get(id_key) or "").strip() if id_key else ""
+
+        entries.append(Entry(smiles=value, id=given or None))
+
+    return entries
+
+
+def prepare(submitted, chemistry, blank_error="no SMILES supplied"):
     """Validate, clean and deduplicate a submitted list."""
 
     batch = Batch()
     seen = {}
 
-    for index, raw in enumerate(smiles_list):
-        text = (raw or "").strip()
-        row = Row(index=index, smiles=text)
+    for index, item in enumerate(submitted):
+        entry = item if isinstance(item, Entry) else Entry(smiles=item or "")
+        text = entry.smiles.strip()
+        row = Row(index=index, smiles=text, query_id=entry.id)
         batch.rows.append(row)
 
         if not text:
