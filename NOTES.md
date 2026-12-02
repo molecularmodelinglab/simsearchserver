@@ -295,6 +295,11 @@ One madvise per pushed leaf costs 5-9 ms at k=4096, which is the whole result
 when the pages are already resident. It only pays where reads are serialized,
 so this is a trade against residency, not a free win like the fingerprints.
 
+**These numbers are from NFS and understate NVMe badly.** On the production host,
+1.6B at k=1024 went from **1,000 ms to 100 ms** with both prefetch stages on,
+reported consistent. `--no-prefetch` turns both off for an index that stays
+resident, where the syscalls buy nothing.
+
 ## Metrics that did not work
 
 MCS and Tanimoto averaged over the top 5 do not separate models at this scale
