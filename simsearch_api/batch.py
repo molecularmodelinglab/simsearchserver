@@ -52,6 +52,17 @@ class Batch:
     assignment: dict[int, int] = field(default_factory=dict)
 
     @property
+    def representatives(self):
+        """The first row to claim each unique molecule, by its position."""
+
+        first = {}
+
+        for index, position in self.assignment.items():
+            first.setdefault(position, index)
+
+        return first
+
+    @property
     def counts(self):
         failed = sum(1 for row in self.rows if not row.ok)
 

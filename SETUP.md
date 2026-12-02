@@ -141,9 +141,10 @@ cache:   {ttl_seconds: 21600, max_entries: 5000}
 limits:
   max_smiles_length: 150
   max_num_neighbors: 96
-  max_batch_size: 10000     # POST /api/search/batch
+  max_batch_size: 1000      # POST /api/search/batch
   batch_concurrency: 1      # a second batch gets 429, not a queue
   batch_timeout_seconds: 300.0
+  max_body_bytes: 4194304   # a larger submission gets 413, not a read
 
 static_dir: /absolute/path/to/web/dist
 
@@ -183,6 +184,8 @@ curl localhost:8000/api/libraries   # record counts and transform digests
 curl -G localhost:8000/api/search --data-urlencode 'smiles=CC#N' -d n=8
 curl -X POST localhost:8000/api/search/batch -H 'Content-Type: application/json' \
      -d '{"smiles": ["CC#N", "c1ccccc1O"]}'
+printf 'CC#N nitrile\nc1ccccc1O phenol\n' | curl --data-binary @- \
+     -H 'Content-Type: text/plain' 'localhost:8000/api/search/batch?format=csv'
 ```
 
 Every search returns a `timing` block. On a 7950X with a GPU and a 161M index,

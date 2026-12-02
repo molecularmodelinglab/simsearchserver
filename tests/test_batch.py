@@ -3,6 +3,7 @@
 import asyncio
 import csv
 import io
+import json
 import os
 import sys
 
@@ -171,6 +172,9 @@ class FakeLibrary:
     def project(self, embeddings):
         return embeddings
 
+    def describe(self):
+        return {"name": self.name}
+
     async def search_batch(self, _client, descriptors, fingerprints, wanted, _timeout):
         self.batches.append(len(descriptors))
 
@@ -209,7 +213,7 @@ def served(chemistry, monkeypatch):
     monkeypatch.setattr(api.state, "config", {
         "limits": {"max_smiles_length": 150, "max_num_neighbors": 96,
                    "max_batch_size": 10, "batch_concurrency": 1,
-                   "batch_timeout_seconds": 60.0}})
+                   "batch_timeout_seconds": 60.0, "max_body_bytes": 2048}})
     monkeypatch.setattr(api.state, "chemistry", fake)
     monkeypatch.setattr(api.state, "libraries", {"fake": library})
     monkeypatch.setattr(api.state, "client", None)
@@ -419,6 +423,90 @@ def test_an_unknown_body_key_is_refused_by_name(client):
 
     assert response.status_code == 400
     assert "neighbours" in response.json()["detail"]
+
+
+def test_validating_names_the_bad_rows_without_searching(client, served):
+    answer = client.post(f"{BATCH}&validate_only=true",
+                         content="CCO\nnot-a-smiles\nOCC\n",
+                         headers={"Content-Type": "text/plain"}).json()
+
+    assert answer["validate_only"] is True
+    assert answer["counts"] == {"submitted": 3, "unique": 1, "searched": 2, "failed": 1}
+    assert "could not parse" in answer["results"][1]["error"]
+
+    assert served["chemistry"].calls == []
+    assert served["library"].batches == []
+    assert "hits" not in answer["results"][0]
+
+
+def test_validating_reports_in_csv_too(client):
+    table = client.post(f"{BATCH}&validate_only=true&format=csv",
+                        content="CCO\nbad\n",
+                        headers={"Content-Type": "text/plain"}).text
+    rows = list(csv.DictReader(io.StringIO(table)))
+
+    assert [row["status"] for row in rows] == ["ok", "error"]
+    assert all(row["rank"] == "" for row in rows)
+
+
+def test_validating_can_be_turned_off_from_the_query_string(client, served):
+    answer = client.post(f"{BATCH}&validate_only=false",
+                         json={"smiles": ["CCO"], "validate_only": True}).json()
+
+    assert "validate_only" not in answer
+    assert served["library"].batches == [1]
+
+
+def test_a_duplicate_points_at_the_row_it_repeats(client):
+    answer = client.post(BATCH, json={"smiles": ["CCO", "CCN", "OCC"]}).json()
+    results = answer["results"]
+
+    assert "duplicate_of" not in results[0]
+    assert "duplicate_of" not in results[1]
+    assert results[2]["duplicate_of"] == 0
+
+
+def test_a_duplicate_is_marked_in_csv(client):
+    table = client.post(f"{BATCH}&format=csv&n=1",
+                        json={"smiles": ["CCO", "OCC"]}).text
+    rows = list(csv.DictReader(io.StringIO(table)))
+
+    assert [row["duplicate_of"] for row in rows] == ["", "0"]
+
+
+def test_a_turned_away_batch_says_when_to_retry(client, served, monkeypatch):
+    monkeypatch.setattr(served["api"].state, "batch_gate", asyncio.Semaphore(0))
+
+    response = client.post(BATCH, json={"smiles": ["CCO"]})
+
+    assert response.status_code == 429
+    assert int(response.headers["Retry-After"]) > 0
+
+
+def test_an_oversize_body_is_refused_before_it_is_parsed(client):
+    response = client.post(BATCH, content="CCO\n" * 600,
+                           headers={"Content-Type": "text/plain"})
+
+    assert response.status_code == 413
+    assert "2048" in response.json()["detail"]
+
+
+def test_the_batch_contract_is_published(client, served):
+    served["api"].state.chemistry.dim = 16
+    published = client.get("/api/libraries").json()["batch"]
+
+    assert "text/csv" in published["content_types"]
+    assert published["smiles_column"] == "smiles"
+    assert "validate_only" in published["options"]
+    assert published["csv_columns"] == served["api"].CSV_COLUMNS
+
+
+def test_the_documented_body_shapes_need_no_unresolved_reference(client):
+    body = client.get("/openapi.json").json()
+    content = body["paths"]["/api/search/batch"]["post"]["requestBody"]["content"]
+
+    assert set(content) >= {"application/json", "text/plain", "text/csv"}
+    assert "$ref" not in json.dumps(content["application/json"])
 
 
 def test_csv_has_one_row_per_hit_and_one_per_failure():

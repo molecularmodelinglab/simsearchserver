@@ -62,18 +62,29 @@ curl localhost:8000/api/libraries
 curl localhost:8000/api/health
 ```
 
-Up to 10,000 structures can be searched in one call:
+Up to 1,000 structures go in one call, as a file already on disk:
 
 ```bash
-curl -X POST localhost:8000/api/search/batch \
-     -H 'Content-Type: application/json' \
-     -d '{"smiles": ["CC#N", "c1ccccc1O"], "num_neighbors": 8}'
+curl --data-binary @queries.smi -H 'Content-Type: text/plain' \
+     'localhost:8000/api/search/batch?format=csv&n=8' -o hits.csv
 
-# `format: "csv"` returns one row per hit instead, for a dataframe
+curl --data-binary @queries.csv -H 'Content-Type: text/csv' \
+     'localhost:8000/api/search/batch?validate_only=true'
+
 curl -X POST localhost:8000/api/search/batch \
      -H 'Content-Type: application/json' \
-     -d '{"smiles": ["CC#N"], "format": "csv"}' -o hits.csv
+     -d '{"smiles": [{"id": "CMPD-1", "smiles": "CC#N"}]}'
 ```
+
+`text/plain` is one structure per line, optionally followed by an id; blanks and
+`#` comments are skipped. `text/csv` and `text/tsv` need a `smiles` column and
+take the id from `id`, `query_id`, `idnumber` or `name`. Ids come back as `id`
+in JSON and `query_id` in CSV; `identifier` stays the hit's catalog ID.
+
+`library`, `format`, `n` and `validate_only` go in the query string, which wins
+over the same keys in a JSON body. `validate_only` reports what would be
+searched without searching it. Repeats of an earlier row carry `duplicate_of`
+and are searched once. `GET /api/libraries` publishes the whole contract.
 
 `rust_server` takes descriptors, not structures, and must be given a vector
 matching the index's dimension:

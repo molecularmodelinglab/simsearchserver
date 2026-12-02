@@ -21,6 +21,8 @@ limits:
   # A second concurrent batch gets 429 rather than queueing behind the first.
   batch_concurrency: 1
   batch_timeout_seconds: 300.0
+  # A submission larger than this is refused with 413 rather than read.
+  max_body_bytes: 4194304
 
 libraries:
   - name: real161m
