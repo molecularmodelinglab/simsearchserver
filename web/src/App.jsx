@@ -1,13 +1,17 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import About from './components/About';
+import BatchInput from './components/BatchInput';
+import BatchResults from './components/BatchResults';
 import Boundary from './components/Boundary';
 import Header from './components/Header';
 import QueryPanel from './components/QueryPanel';
 import ResultGrid, { SkeletonGrid } from './components/ResultGrid';
-import ResultsSummary from './components/ResultsSummary';
+import ResultsSummary, { timingStats } from './components/ResultsSummary';
 import SearchSettings from './components/SearchSettings';
 import { listLibraries, search } from './api';
 import { canonicalize, rdkit } from './rdkit';
+import { useBatch, useElapsed, useExactMatches } from './batch';
+import { csvText, saveFile } from './download';
 
 // Ketcher carries Indigo as WASM, so it loads after the page rather than with it.
 const Sketcher = lazy(() => import('./components/Sketcher'));
@@ -15,7 +19,13 @@ const Sketcher = lazy(() => import('./components/Sketcher'));
 const EXAMPLE = 'CC(C)NCC(O)COc1cccc2ccccc12';
 const DEFAULT_COUNT = 24;
 // Used until /api/libraries answers; the service's own limits replace them.
-const FALLBACK_LIMITS = { max_num_neighbors: 96, max_smiles_length: 150 };
+const FALLBACK_LIMITS = {
+  max_num_neighbors: 96, max_smiles_length: 150, max_batch_size: 100, max_body_bytes: 4194304,
+};
+const MODES = [
+  ['single', 'One structure'],
+  ['batch', 'Many structures'],
+];
 const THEME_KEY = 'smallsa-theme';
 
 function readUrl() {
@@ -34,11 +44,6 @@ function clamp(n, max) {
   return Math.min(max, Math.max(1, n));
 }
 
-function csvField(value) {
-  const text = value === undefined || value === null ? '' : String(value);
-  return /[",\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
-}
-
 function savedTheme() {
   try {
     return localStorage.getItem(THEME_KEY) === 'dark';
@@ -55,6 +60,8 @@ export default function App() {
   const [smiles, setSmiles] = useState(start.smiles || EXAMPLE);
   // The SMILES field was edited by hand and the editor does not show it yet.
   const [edited, setEdited] = useState(false);
+  // What the editor shows, which the field stops matching once typed into.
+  const [drawn, setDrawn] = useState(start.smiles || EXAMPLE);
   const [library, setLibrary] = useState(start.library);
   const [count, setCount] = useState(clamp(start.count ?? DEFAULT_COUNT,
                                            FALLBACK_LIMITS.max_num_neighbors));
@@ -72,6 +79,7 @@ export default function App() {
   const [searchId, setSearchId] = useState(0);
   const [exact, setExact] = useState(() => new Set());
 
+  const [mode, setMode] = useState('single');
   const [sort, setSort] = useState('similarity');
   const [about, setAbout] = useState(false);
   const [dark, setDark] = useState(savedTheme);
@@ -95,7 +103,11 @@ export default function App() {
         const max = body.limits?.max_num_neighbors ?? FALLBACK_LIMITS.max_num_neighbors;
 
         setLibraries(body.libraries);
-        setLimits({ ...FALLBACK_LIMITS, ...body.limits });
+        setLimits({
+          ...FALLBACK_LIMITS,
+          ...body.limits,
+          ...(body.batch?.max_body_bytes ? { max_body_bytes: body.batch.max_body_bytes } : {}),
+        });
         setCount((n) => clamp(start.count ?? n, max));
         const wanted = start.library;
         const known = wanted && body.libraries.some((entry) => entry.name === wanted);
@@ -213,6 +225,10 @@ export default function App() {
     return result.hits;
   }, [result, sort]);
 
+  const batch = useBatch({ library, count, limits });
+  const batchExact = useExactMatches(batch.result);
+  const elapsed = useElapsed(batch.running);
+
   const libraryName = (name) => libraries.find((l) => l.name === name)?.display || name;
 
   async function showInEditor() {
@@ -236,6 +252,7 @@ export default function App() {
 
     try {
       await sketcher.current?.show(trimmed);
+      setDrawn(trimmed);
       setEdited(false);
       setError(null);
     } catch {
@@ -257,6 +274,7 @@ export default function App() {
     }
 
     setSmiles(text);
+    setDrawn(text);
     setEdited(false);
   }
 
@@ -267,18 +285,9 @@ export default function App() {
       hit.similarity === undefined ? '' : hit.similarity.toFixed(4),
       hit.distance.toFixed(4),
       exact.has(hit.identifier) ? 'yes' : 'no',
-    ].map(csvField).join(','));
+    ]);
 
-    const blob = new Blob([[header.join(','), ...rows].join('\n')], { type: 'text/csv' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `smallsa-${result?.query.library || 'results'}.csv`;
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    // Revoked later: some browsers still read the URL after click() returns.
-    setTimeout(() => URL.revokeObjectURL(url), 10000);
+    saveFile(`smallsa-${result?.query.library || 'results'}.csv`, csvText(header, rows));
   }
 
   const shownSmiles = (searching && asked?.smiles) || result?.query.smiles;
@@ -293,10 +302,19 @@ export default function App() {
       <main>
         <section className="panel query-card" aria-label="Query structure">
           <div className="query-card-head">
-            <h2 className="panel-label">Query structure</h2>
+            <div className="segmented mode-switch" role="tablist" aria-label="Search mode">
+              {MODES.map(([value, label]) => (
+                <button key={value} type="button" role="tab" aria-selected={mode === value}
+                        className={mode === value ? 'is-on' : ''}
+                        onClick={() => setMode(value)}>
+                  {label}
+                </button>
+              ))}
+            </div>
             <p className="hint">
-              Draw in the editor, or paste a SMILES straight into it. The SMILES
-              field below follows the drawing.
+              {mode === 'single'
+                ? 'Draw in the editor, or paste a SMILES straight into it. The SMILES field below follows the drawing.'
+                : `Search up to ${limits.max_batch_size.toLocaleString()} structures at once: paste a list, load a file, or draw and add.`}
             </p>
           </div>
 
@@ -306,46 +324,52 @@ export default function App() {
             </Suspense>
           </Boundary>
 
-          <form className="smiles-row" onSubmit={(e) => {
-            e.preventDefault();
-            run({ smiles, library, count });
-          }}>
-            <div className={`smiles-field${error ? ' has-error' : ''}`}>
-              <input
-                value={smiles}
-                onChange={(e) => {
-                  setSmiles(e.target.value);
-                  setEdited(true);
-                }}
-                placeholder="SMILES, e.g. CC(=O)Oc1ccccc1C(=O)O"
-                spellCheck={false}
-                autoComplete="off"
-                aria-label="SMILES"
-                aria-invalid={Boolean(error)}
-              />
-              <span className={`smiles-length${smiles.trim().length > limits.max_smiles_length ? ' is-over' : ''}`}>
-                {smiles.trim().length}/{limits.max_smiles_length}
-              </span>
-            </div>
-            <button type="button" className={`btn btn-secondary${edited ? ' is-pending' : ''}`}
-                    onClick={showInEditor}
-                    title="Draw this SMILES in the editor">
-              Show in editor
-            </button>
-            <button type="submit" className="btn btn-primary" disabled={searching}>
-              <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true">
-                <circle cx="10.5" cy="10.5" r="6.5" fill="none" stroke="currentColor" strokeWidth="2.2" />
-                <path d="M15.5 15.5L21 21" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" />
-              </svg>
-              {searching ? 'Searching…' : 'Find the needle'}
-            </button>
-          </form>
+          {mode === 'single' ? (
+            <>
+              <form className="smiles-row" onSubmit={(e) => {
+                e.preventDefault();
+                run({ smiles, library, count });
+              }}>
+                <div className={`smiles-field${error ? ' has-error' : ''}`}>
+                  <input
+                    value={smiles}
+                    onChange={(e) => {
+                      setSmiles(e.target.value);
+                      setEdited(true);
+                    }}
+                    placeholder="SMILES, e.g. CC(=O)Oc1ccccc1C(=O)O"
+                    spellCheck={false}
+                    autoComplete="off"
+                    aria-label="SMILES"
+                    aria-invalid={Boolean(error)}
+                  />
+                  <span className={`smiles-length${smiles.trim().length > limits.max_smiles_length ? ' is-over' : ''}`}>
+                    {smiles.trim().length}/{limits.max_smiles_length}
+                  </span>
+                </div>
+                <button type="button" className={`btn btn-secondary${edited ? ' is-pending' : ''}`}
+                        onClick={showInEditor}
+                        title="Draw this SMILES in the editor">
+                  Show in editor
+                </button>
+                <button type="submit" className="btn btn-primary" disabled={searching}>
+                  <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true">
+                    <circle cx="10.5" cy="10.5" r="6.5" fill="none" stroke="currentColor" strokeWidth="2.2" />
+                    <path d="M15.5 15.5L21 21" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" />
+                  </svg>
+                  {searching ? 'Searching…' : 'Find the needle'}
+                </button>
+              </form>
 
-          {error && <p className="error" role="alert">{error}</p>}
-          {!error && edited && (
-            <p className="hint hint-pending">
-              The editor does not show this SMILES yet. Searching uses the field as typed.
-            </p>
+              {error && <p className="error" role="alert">{error}</p>}
+              {!error && edited && (
+                <p className="hint hint-pending">
+                  The editor does not show this SMILES yet. Searching uses the field as typed.
+                </p>
+              )}
+            </>
+          ) : (
+            <BatchInput batch={batch} drawn={drawn} limits={limits} elapsed={elapsed} />
           )}
 
           {notice && <p className="stale">{notice}</p>}
@@ -357,17 +381,29 @@ export default function App() {
             count={count}
             onCount={setCount}
             max={limits.max_num_neighbors}
-            disabled={searching}
+            disabled={searching || batch.running}
           />
         </section>
 
-        {(result || searching) && (
+        {mode === 'batch' && (
+          <BatchResults
+            batch={batch}
+            exact={batchExact}
+            libraryName={libraryName(batch.result?.library)}
+            sort={sort}
+            onSort={setSort}
+            elapsed={elapsed}
+          />
+        )}
+
+        {mode === 'single' && (result || searching) && (
           <section className="results" aria-label="Results">
             <div className="results-top">
               <QueryPanel smiles={shownSmiles} canonical={searching ? null : result?.query.canonical} />
               <ResultsSummary
                 searching={searching}
-                result={result}
+                ready={Boolean(result)}
+                stats={result ? timingStats(result.timing, libraryName(result.query.library)) : null}
                 hits={hits}
                 libraryName={libraryName(result?.query.library)}
                 sort={sort}

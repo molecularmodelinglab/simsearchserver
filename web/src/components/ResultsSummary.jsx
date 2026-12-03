@@ -1,7 +1,7 @@
 import InfoHover from './InfoHover';
 import { useCopy } from '../clipboard';
 
-function ms(value) {
+export function ms(value) {
   return value >= 100 ? `${Math.round(value)} ms` : `${value.toFixed(1)} ms`;
 }
 
@@ -10,17 +10,35 @@ const SORTS = [
   ['distance', 'Embedding distance'],
 ];
 
+export function timingStats(timing, libraryName) {
+  return [
+    ['Library', libraryName],
+    ['Mol prep', ms(timing.prepare_ms)],
+    ['Embedding', ms(timing.embed_ms)],
+    ...(timing.index_ms !== undefined ? [['Index search', ms(timing.index_ms)]] : []),
+    ...(timing.index_ms === undefined && timing.search_ms !== undefined
+      ? [['Search', ms(timing.search_ms)]] : []),
+    ['End to end', ms(timing.total_ms)],
+  ];
+}
+
+/**
+ * What one query's results mean. `failure` replaces the results when the
+ * query could not be searched; `extra` adds a sentence about this query.
+ */
 export default function ResultsSummary({
-  searching, result, hits, libraryName, sort, onSort, exactCount, stale,
-  onDownload, idsText,
+  searching, ready, hits, libraryName, sort, onSort, exactCount, stale,
+  onDownload, idsText, stats, failure, extra, label = 'Results',
 }) {
   const [flashed, copy] = useCopy();
-  const timing = result?.timing;
   const ranked = hits.some((hit) => hit.similarity !== undefined);
+  const done = !searching && ready;
 
   let headline = 'Searching…';
-  if (!searching && result) {
-    if (exactCount > 0) {
+  if (done) {
+    if (failure) {
+      headline = "Couldn't read this structure";
+    } else if (exactCount > 0) {
       headline = 'Found it';
     } else {
       headline = hits.length ? 'Closest neighbors' : 'No results';
@@ -30,16 +48,17 @@ export default function ResultsSummary({
   return (
     <section className="panel summary" aria-live="polite">
       <div className="summary-head">
-        <h2 className="panel-label">Results</h2>
-        {!searching && result && (
+        <h2 className="panel-label">{label}</h2>
+        {done && !failure && (
           <span className="count-pill">{hits.length} {hits.length === 1 ? 'hit' : 'hits'}</span>
         )}
       </div>
 
-      <p className={`headline${exactCount > 0 && !searching ? ' is-found' : ''}`}>
+      <p className={`headline${exactCount > 0 && done && !failure ? ' is-found' : ''}${failure && done ? ' is-failed' : ''}`}>
         {headline}
       </p>
-      {!searching && result && (
+      {done && failure && <p className="summary-text">{failure}</p>}
+      {done && !failure && (
         <p className="summary-text">
           {exactCount > 0
             ? `The query is in ${libraryName}${exactCount > 1 ? ` (${exactCount} entries)` : ''}, marked below, followed by its nearest neighbors.`
@@ -50,19 +69,15 @@ export default function ResultsSummary({
             : ranked
               ? 'Ranked by atom-pair Tanimoto similarity to the query.'
               : 'This library stores no fingerprints, so results are in embedding-distance order.'}
+          {extra && <> {extra}</>}
         </p>
       )}
 
-      {timing && !searching && (
+      {stats && done && (
         <dl className="stats">
-          <div><dt>Library</dt><dd>{libraryName}</dd></div>
-          <div><dt>Mol prep</dt><dd>{ms(timing.prepare_ms)}</dd></div>
-          <div><dt>Embedding</dt><dd>{ms(timing.embed_ms)}</dd></div>
-          <div><dt>Index search</dt><dd>{ms(timing.index_ms)}</dd></div>
-          <div>
-            <dt>End to end</dt>
-            <dd>{ms(timing.total_ms)}</dd>
-          </div>
+          {stats.map(([name, value]) => (
+            <div key={name}><dt>{name}</dt><dd>{value}</dd></div>
+          ))}
         </dl>
       )}
 
@@ -80,7 +95,7 @@ export default function ResultsSummary({
             {SORTS.map(([value, label]) => (
               <button key={value} type="button" role="radio" aria-checked={sort === value}
                       className={sort === value ? 'is-on' : ''}
-                      onClick={() => onSort(value)} disabled={searching}>
+                      onClick={() => onSort(value)} disabled={searching || Boolean(failure)}>
                 {label}
               </button>
             ))}

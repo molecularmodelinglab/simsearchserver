@@ -141,7 +141,7 @@ cache:   {ttl_seconds: 21600, max_entries: 5000}
 limits:
   max_smiles_length: 150
   max_num_neighbors: 96
-  max_batch_size: 1000      # POST /api/search/batch
+  max_batch_size: 100       # POST /api/search/batch
   batch_concurrency: 1      # a second batch gets 429, not a queue
   batch_timeout_seconds: 300.0
   max_body_bytes: 4194304   # a larger submission gets 413, not a read

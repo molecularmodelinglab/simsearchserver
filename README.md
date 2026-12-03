@@ -62,7 +62,8 @@ curl localhost:8000/api/libraries
 curl localhost:8000/api/health
 ```
 
-Up to 1,000 structures go in one call, as a file already on disk:
+Up to 100 structures go in one call by default (`limits.max_batch_size`), as a
+file already on disk:
 
 ```bash
 curl --data-binary @queries.smi -H 'Content-Type: text/plain' \

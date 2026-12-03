@@ -11,7 +11,7 @@ const SHOWN = [
   ['Rot. bonds', ['NumRotatableBonds'], (v) => String(v)],
 ];
 
-export default function QueryPanel({ smiles, canonical }) {
+export default function QueryPanel({ smiles, canonical, label = 'Query' }) {
   const [properties, setProperties] = useState([]);
 
   useEffect(() => {
@@ -51,7 +51,7 @@ export default function QueryPanel({ smiles, canonical }) {
 
   return (
     <section className="panel query-panel" aria-label="Query">
-      <h2 className="panel-label">Query</h2>
+      <h2 className="panel-label">{label}</h2>
       <Depiction smiles={smiles} width={240} height={176} className="query-depiction" />
       <code className="query-smiles" title={canonical || smiles}>{canonical || smiles}</code>
       {properties.length > 0 && (

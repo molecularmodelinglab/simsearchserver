@@ -23,14 +23,20 @@ async function json(path, options) {
 
   try {
     response = await fetch(path, options);
-  } catch {
+  } catch (error) {
+    if (error.name === 'AbortError') {
+      throw error;
+    }
     throw new Error('Could not reach the search service. Is it running?');
   }
 
   const body = await response.json().catch(() => ({}));
 
   if (!response.ok) {
-    throw new Error(describe(body, path, response.status));
+    const error = new Error(describe(body, path, response.status));
+    error.status = response.status;
+    error.retryAfter = Number.parseInt(response.headers.get('Retry-After'), 10) || null;
+    throw error;
   }
 
   return body;
@@ -60,5 +66,30 @@ export function search({ smiles, library, n }) {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ smiles, library, num_neighbors: n }),
+  });
+}
+
+/**
+ * Many structures in one call. `body` is sent as-is with `type`; options go in
+ * the query string, which the service reads for every body type.
+ */
+export function searchBatch({ body, type, library, n, validateOnly = false, signal }) {
+  const query = new URLSearchParams({ format: 'json' });
+
+  if (library) {
+    query.set('library', library);
+  }
+  if (n) {
+    query.set('n', String(n));
+  }
+  if (validateOnly) {
+    query.set('validate_only', 'true');
+  }
+
+  return json(`/api/search/batch?${query}`, {
+    method: 'POST',
+    headers: { 'Content-Type': type },
+    body,
+    signal,
   });
 }

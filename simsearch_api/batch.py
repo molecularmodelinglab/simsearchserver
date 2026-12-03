@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict
 
 from simsearch_api.chemistry import InvalidSmiles, Prepared
 
+JSON_TYPES = ("application/json",)
 PLAIN_TYPES = ("text/plain",)
 TABLE_TYPES = ("text/csv", "text/tsv")
 
@@ -84,7 +85,9 @@ def decode(raw):
 
 
 def looks_like_json(text):
-    return text.lstrip()[:1] in ("{", "[")
+    """A JSON batch body is always an object; `[` starts many SMILES instead."""
+
+    return text.lstrip()[:1] == "{"
 
 
 def parse_lines(text):

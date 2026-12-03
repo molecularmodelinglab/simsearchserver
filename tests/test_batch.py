@@ -344,6 +344,39 @@ def test_a_json_body_is_read_even_when_the_header_is_wrong(client):
     assert response.json()["counts"]["searched"] == 1
 
 
+def test_a_plain_list_may_start_with_a_bracketed_atom(client):
+    response = client.post(BATCH, content="[NH4+].[Cl-] salt\nCCO\n",
+                           headers={"Content-Type": "text/plain"})
+
+    assert response.status_code == 200, response.text
+    assert [row.get("id") for row in response.json()["results"]] == ["salt", None]
+    assert response.json()["counts"]["failed"] == 0
+
+
+def test_a_headerless_table_starting_with_a_bracket_is_not_json(client):
+    response = client.post(BATCH, content="[NH4+]\nCCO\n",
+                           headers={"Content-Type": "text/csv"})
+
+    assert response.status_code == 400
+    assert "smiles column" in response.json()["detail"]
+
+
+def test_an_undeclared_list_starting_with_a_bracket_says_what_is_accepted(client):
+    response = client.post(BATCH, content="[NH4+]\nCCO\n",
+                           headers={"Content-Type": "application/x-www-form-urlencoded"})
+
+    assert response.status_code == 415
+    assert "text/plain" in response.json()["detail"]
+
+
+def test_a_declared_json_body_is_read_as_json(client):
+    response = client.post(BATCH, content='  {"smiles": ["CCO"]}',
+                           headers={"Content-Type": "application/json; charset=utf-8"})
+
+    assert response.status_code == 200
+    assert response.json()["counts"]["searched"] == 1
+
+
 def test_an_unaccepted_content_type_says_what_is_accepted(client):
     response = client.post(BATCH, content="CCO",
                            headers={"Content-Type": "application/octet-stream"})

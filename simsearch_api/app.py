@@ -395,8 +395,8 @@ def _submitted(raw, content_type):
     try:
         text = batching.decode(raw)
 
-        # curl sends form-urlencoded by default, so the header is often wrong.
-        if batching.looks_like_json(text):
+        # A declared type is trusted, so a list starting with [NH4+] stays a list.
+        if kind in batching.JSON_TYPES or kind.endswith("+json"):
             return BatchBody.model_validate_json(text)
 
         if kind in batching.PLAIN_TYPES:
@@ -404,6 +404,9 @@ def _submitted(raw, content_type):
 
         if kind in batching.TABLE_TYPES:
             return BatchBody(smiles=batching.parse_table(text))
+
+        if batching.looks_like_json(text):
+            return BatchBody.model_validate_json(text)
 
     except batching.SubmissionError as error:
         raise HTTPException(400, str(error))
