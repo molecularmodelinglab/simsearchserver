@@ -36,6 +36,7 @@ export async function depict(smiles, { width, height }) {
   }
 
   try {
+    // `backgroundColour` is RDKit's own option name, so its spelling must stay.
     const details = { width, height, backgroundColour: [0, 0, 0, 0] };
 
     const svg = molecule.get_svg_with_highlights(JSON.stringify(details));

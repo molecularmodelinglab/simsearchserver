@@ -452,10 +452,10 @@ def test_windows_line_endings_do_not_reach_the_parser(client):
 
 
 def test_an_unknown_body_key_is_refused_by_name(client):
-    response = client.post(BATCH, json={"smiles": ["CCO"], "neighbours": 4})
+    response = client.post(BATCH, json={"smiles": ["CCO"], "neighbors": 4})
 
     assert response.status_code == 400
-    assert "neighbours" in response.json()["detail"]
+    assert "neighbors" in response.json()["detail"]
 
 
 def test_validating_names_the_bad_rows_without_searching(client, served):

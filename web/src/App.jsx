@@ -12,6 +12,7 @@ import { listLibraries, search } from './api';
 import { canonicalize, rdkit } from './rdkit';
 import { useBatch, useElapsed, useExactMatches } from './batch';
 import { csvText, saveFile } from './download';
+import { anyStoreLink, storeLink } from './vendors';
 
 // Ketcher carries Indigo as WASM, so it loads after the page rather than with it.
 const Sketcher = lazy(() => import('./components/Sketcher'));
@@ -279,12 +280,16 @@ export default function App() {
   }
 
   function downloadCsv() {
-    const header = ['rank', 'identifier', 'smiles', 'similarity', 'distance', 'exact_match'];
+    // Only libraries with store pages get the column; others keep their shape.
+    const linked = anyStoreLink(hits);
+    const header = ['rank', 'identifier', 'smiles', 'similarity', 'distance', 'exact_match',
+      ...(linked ? ['url'] : [])];
     const rows = hits.map((hit, i) => [
       i + 1, hit.identifier, hit.smiles,
       hit.similarity === undefined ? '' : hit.similarity.toFixed(4),
       hit.distance.toFixed(4),
       exact.has(hit.identifier) ? 'yes' : 'no',
+      ...(linked ? [storeLink(hit.identifier)?.url ?? ''] : []),
     ]);
 
     saveFile(`smallsa-${result?.query.library || 'results'}.csv`, csvText(header, rows));

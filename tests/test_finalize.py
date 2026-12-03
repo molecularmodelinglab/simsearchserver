@@ -155,7 +155,7 @@ def test_projection_none_ships_no_transform(tmp_path):
 
 
 def test_embedding_keeps_the_corpus_smiles(tmp_path):
-    """The model canonicalises without stereochemistry; the corpus form must win."""
+    """The model canonicalizes without stereochemistry; the corpus form must win."""
 
     import pyarrow as pa
     import pyarrow.parquet as pq

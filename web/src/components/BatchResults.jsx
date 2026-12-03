@@ -5,6 +5,7 @@ import ResultGrid, { SkeletonGrid } from './ResultGrid';
 import ResultsSummary, { ms } from './ResultsSummary';
 import { csvText, saveFile } from '../download';
 import { rowLabel } from '../batch';
+import { anyStoreLink, storeLink } from '../vendors';
 
 const CSV_HEADER = ['row', 'query_id', 'query', 'status', 'canonical', 'duplicate_of',
   'note', 'error', 'rank', 'identifier', 'smiles', 'distance', 'similarity', 'exact_match'];
@@ -70,6 +71,8 @@ export default function BatchResults({
 
   function downloadAll() {
     const rows = [];
+    const linked = result.results.some((entry) => anyStoreLink(entry.hits || []));
+    const header = linked ? [...CSV_HEADER, 'url'] : CSV_HEADER;
 
     result.results.forEach((entry, position) => {
       const common = [
@@ -80,7 +83,7 @@ export default function BatchResults({
       const matches = exact.found.get(position);
 
       if (entry.status !== 'ok' || !entry.hits?.length) {
-        rows.push([...common, '', '', '', '', '', '']);
+        rows.push([...common, '', '', '', '', '', '', ...(linked ? [''] : [])]);
         return;
       }
 
@@ -88,24 +91,28 @@ export default function BatchResults({
         ...common, i + 1, hit.identifier, hit.smiles, hit.distance.toFixed(4),
         hit.similarity === undefined ? '' : hit.similarity.toFixed(4),
         matches?.has(hit.identifier) ? 'yes' : 'no',
+        ...(linked ? [storeLink(hit.identifier)?.url ?? ''] : []),
       ]));
     });
 
-    saveFile(`smallsa-batch-${result.library}.csv`, csvText(CSV_HEADER, rows));
+    saveFile(`smallsa-batch-${result.library}.csv`, csvText(header, rows));
   }
 
   function downloadOne() {
     const matches = exact.found.get(selected);
+    const linked = anyStoreLink(hits);
     const rows = hits.map((hit, i) => [
       i + 1, hit.identifier, hit.smiles,
       hit.similarity === undefined ? '' : hit.similarity.toFixed(4),
       hit.distance.toFixed(4),
       matches?.has(hit.identifier) ? 'yes' : 'no',
+      ...(linked ? [storeLink(hit.identifier)?.url ?? ''] : []),
     ]);
     const name = (row.id || `query-${selected + 1}`).replace(/[^\w.-]+/g, '_');
 
     saveFile(`smallsa-${result.library}-${name}.csv`,
-      csvText(['rank', 'identifier', 'smiles', 'similarity', 'distance', 'exact_match'], rows));
+      csvText(['rank', 'identifier', 'smiles', 'similarity', 'distance', 'exact_match',
+        ...(linked ? ['url'] : [])], rows));
   }
 
   let extra = null;

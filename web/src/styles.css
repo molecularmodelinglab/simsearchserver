@@ -756,6 +756,18 @@ input[type='range']:disabled { opacity: 0.55; cursor: default; }
   cursor: pointer;
 }
 .chip-button:hover { border-color: var(--accent); color: var(--accent); }
+.detail-actions { flex-wrap: wrap; }
+/* Its own full-width row, so the copy buttons keep their room. */
+.store-link {
+  flex-basis: 100%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-decoration: none;
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 40%, var(--line-strong));
+  background: var(--accent-soft);
+}
 
 .skeleton, .skeleton-card {
   background: linear-gradient(90deg, var(--sunken) 25%, var(--line) 50%, var(--sunken) 75%);

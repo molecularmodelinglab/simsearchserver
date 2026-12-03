@@ -1,5 +1,6 @@
 import Depiction from './Depiction';
 import { useCopy } from '../clipboard';
+import { storeLink } from '../vendors';
 
 function Metric({ label, short, value, active }) {
   return (
@@ -15,6 +16,7 @@ function Metric({ label, short, value, active }) {
 
 export default function ResultCard({ hit, rank, sort, exact }) {
   const [flashed, copy] = useCopy();
+  const store = storeLink(hit.identifier);
 
   const similarity = hit.similarity === undefined ? '—' : hit.similarity.toFixed(3);
 
@@ -48,6 +50,12 @@ export default function ResultCard({ hit, rank, sort, exact }) {
           <button type="button" className="chip-button" onClick={() => copy('smiles', hit.smiles)}>
             {flashed === 'smiles' ? 'Copied ✓' : flashed === 'smiles-failed' ? 'Copy failed' : 'Copy SMILES'}
           </button>
+          {store && (
+            <a className="chip-button store-link" href={store.url} target="_blank" rel="noopener noreferrer"
+               title={`Open ${hit.identifier} in the ${store.vendor} store`}>
+              View on {store.vendor} ↗
+            </a>
+          )}
         </div>
       </div>
     </article>
