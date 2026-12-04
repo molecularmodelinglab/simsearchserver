@@ -176,6 +176,17 @@ cd web && npm install && npm run build
 With `static_dir` set, `http://localhost:8000/` serves the whole application.
 During development `npm run dev` proxies `/api` to port 8000.
 
+### All of it in one container
+
+`compose.yaml` runs everything above in one container: an index server for
+each library in `docker/service.yaml`, then the query service and web app on
+port 8000. It needs Docker with the NVIDIA container toolkit.
+
+```bash
+docker compose up -d --build
+docker compose logs -f
+```
+
 ## Checking it
 
 ```bash

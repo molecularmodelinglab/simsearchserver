@@ -1,0 +1,52 @@
+# SmallSA in one container: an index server per library plus the query
+# service and web app on port 8000.
+#
+# Settings below in ${...} can be changed in a .env file next to this one;
+# .env.example lists them.
+
+services:
+  smallsa:
+    build:
+      context: .
+      args:
+        # The CPU the Rust binaries are tuned for; znver4 for this host's Zen 4.
+        TARGET_CPU: ${SMALLSA_TARGET_CPU:-x86-64-v3}
+    image: smallsa:latest
+    container_name: smallsa
+    restart: unless-stopped
+
+    # Run as the host user, so files written to the model cache stay yours.
+    user: "${SMALLSA_UID:-1001}:${SMALLSA_GID:-1001}"
+
+    ports:
+      # Which of the host's network addresses the web app answers on.
+      - "${SMALLSA_BIND:-127.0.0.1}:${SMALLSA_PORT:-8000}:8000"
+
+    environment:
+      # Index servers start cold (--no-warm) unless named otherwise below.
+      INDEX_ARGS: "--no-warm"
+      # The in-stock index is small: warm it at startup, and skip read-ahead.
+      INDEX_ARGS_combined_instock: "--no-prefetch"
+
+    volumes:
+      # Each library's index sits at /indexes/<library name>.
+      - ${SMALLSA_INDEXES:-/data/smallsa/index}:/indexes:ro
+      # Model weights, shared with the host so restarts never download them.
+      - ${SMALLSA_HF_CACHE:-${HOME}/.cache/huggingface}:/hf-cache
+      - ./docker/service.yaml:/config/service.yaml:ro
+
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:8000/api/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      # Warming a large index can take minutes before the service answers.
+      start_period: 10m

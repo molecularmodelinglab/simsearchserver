@@ -12,6 +12,7 @@ kd_tree/test_data
 .cache/
 *.cache
 *.venv*
+*.env
 __pycache__
 *.egg-info
 out

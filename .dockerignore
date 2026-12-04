@@ -1,0 +1,14 @@
+# Only source goes into the build; data, builds and environments stay out.
+.git
+data
+**/node_modules
+**/__pycache__
+*.egg-info
+.venv*
+.pytest_cache
+rust_server/target
+web/dist
+web/public/RDKit_minimal.*
+service.yaml
+logs
+results
